@@ -9,7 +9,8 @@ import (
 
 // TrackedFull resolves a tracking token to everything the public server needs to
 // render a landing page for that specific target. It does NOT expose anything
-// beyond the target's display name — and never stores what they submit.
+// beyond the target's display name; on submit, only non-secret fields are kept
+// (encrypted) — password-bearing fields are dropped before storage.
 type TrackedFull struct {
 	ResultID    string
 	CampaignID  string

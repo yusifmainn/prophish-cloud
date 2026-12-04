@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -225,7 +226,7 @@ func (s *Server) handleCampaignCreate(w http.ResponseWriter, r *http.Request) {
 	profileID := r.FormValue("sending_profile_id")
 	groupIDs := r.Form["group_ids"]
 	kind := r.FormValue("kind")
-	if kind != "public" {
+	if kind != "public" && kind != "external" {
 		kind = "local"
 	}
 	trackOpens := r.FormValue("track_opens") == "on"
@@ -248,6 +249,7 @@ func (s *Server) handleCampaignCreate(w http.ResponseWriter, r *http.Request) {
 			"TemplateID": templateID, "PageID": pageID, "ProfileID": profileID,
 			"GroupIDs": strset(groupIDs), "PublicBaseURL": r.FormValue("public_base_url"),
 			"Kind": kind, "RedirectURL": redirectInput, "TrackOpens": trackOpens, "TrustedDelivery": trustedDelivery, "Route": deliveryRoute,
+			"VPSURL": r.FormValue("vps_url"),
 		}
 		s.render(w, r, http.StatusBadRequest, "campaigns.html", data)
 	}
@@ -256,19 +258,34 @@ func (s *Server) handleCampaignCreate(w http.ResponseWriter, r *http.Request) {
 		fail("Bütün sahələri doldurun və ən azı bir hədəf qrupu seçin.")
 		return
 	}
-	// Destination depends on the kind: a local campaign needs a landing page; a
-	// public campaign needs a real redirect URL and has no landing page.
+	// Destination depends on the kind: local → landing page; public → real
+	// redirect URL; external → VPS pull config (links point straight at the
+	// VPS, so publicURL becomes the VPS URL and no tunnel is started).
 	pageArg, redirectArg := pageID, ""
-	if kind == "public" {
+	var vpsURL string
+	var vpsEnc []byte
+	switch kind {
+	case "public":
 		u, rok := sanitizeRedirectURL(redirectInput)
 		if !rok {
 			fail("Public rejim üçün http:// və ya https:// ilə başlayan real URL daxil edin.")
 			return
 		}
 		pageArg, redirectArg = "", u
-	} else if pageID == "" {
-		fail("Açılış səhifəsi seçin və ya Public rejimə keçin.")
-		return
+	case "external":
+		u, enc, msg := s.parseExternalConfig(r, "")
+		if msg != "" {
+			fail(msg)
+			return
+		}
+		pageArg = ""
+		vpsURL, vpsEnc = u, enc
+		publicURL, wantTunnel = u, false
+	default:
+		if pageID == "" {
+			fail("Açılış səhifəsi seçin və ya Public rejimə keçin.")
+			return
+		}
 	}
 	if !urlOK {
 		fail("Public URL http:// və ya https:// ilə başlamalıdır.")
@@ -301,7 +318,7 @@ func (s *Server) handleCampaignCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	campaignID, err := s.store.CreateCampaign(r.Context(), clientID, authID, name, templateID, pageArg, profileID, s.currentUserID(r), publicURL, kind, redirectArg, deliveryRoute, wantTunnel, trackOpens, trustedDelivery)
+	campaignID, err := s.store.CreateCampaign(r.Context(), clientID, authID, name, templateID, pageArg, profileID, s.currentUserID(r), publicURL, kind, redirectArg, deliveryRoute, vpsURL, vpsEnc, wantTunnel, trackOpens, trustedDelivery)
 	if err != nil {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
@@ -336,6 +353,32 @@ func strset(ss []string) map[string]bool {
 		m[s] = true
 	}
 	return m
+}
+
+// parseExternalConfig validates the 'external' (VPS pull) campaign settings.
+// On EDIT an empty token field preserves the stored one (the form never echoes
+// the secret back); on create the token is required. The token is encrypted
+// with the deployment credential key, exactly like SMTP/IMAP secrets.
+func (s *Server) parseExternalConfig(r *http.Request, editID string) (string, []byte, string) {
+	u, ok := sanitizeRedirectURL(strings.TrimSpace(r.FormValue("vps_url")))
+	if !ok {
+		return "", nil, "Xarici VPS üçün https:// (və ya http://) ilə başlayan server ünvanı daxil edin."
+	}
+	tok := strings.TrimSpace(r.FormValue("vps_token"))
+	if tok == "" && editID != "" {
+		_, existing, err := s.store.GetVPSPullSecret(r.Context(), editID)
+		if err == nil && len(existing) > 0 {
+			return u, existing, ""
+		}
+	}
+	if tok == "" {
+		return "", nil, "VPS API açarını daxil edin (VPS-dəki PROPHISH_API_TOKEN ilə eyni)."
+	}
+	enc, err := auth.Encrypt(s.cfg.EncryptionKey, []byte(tok))
+	if err != nil {
+		return "", nil, "API açarı şifrələnmədi."
+	}
+	return u, enc, ""
 }
 
 // handleCampaignEditForm renders the create form pre-filled for a DRAFT campaign.
@@ -373,6 +416,7 @@ func (s *Server) handleCampaignEditForm(w http.ResponseWriter, r *http.Request) 
 		"GroupIDs": strset(gids), "PublicBaseURL": camp.PublicBaseURL,
 		"Kind": camp.Kind, "RedirectURL": camp.RedirectURL, "TrackOpens": camp.TrackOpens,
 		"TrustedDelivery": camp.TrustedDelivery, "Route": camp.DeliveryRoute,
+		"VPSURL": camp.VPSPullURL,
 	}
 	s.render(w, r, http.StatusOK, "campaigns.html", data)
 }
@@ -400,7 +444,7 @@ func (s *Server) handleCampaignUpdate(w http.ResponseWriter, r *http.Request) {
 	profileID := r.FormValue("sending_profile_id")
 	groupIDs := r.Form["group_ids"]
 	kind := r.FormValue("kind")
-	if kind != "public" {
+	if kind != "public" && kind != "external" {
 		kind = "local"
 	}
 	trackOpens := r.FormValue("track_opens") == "on"
@@ -422,6 +466,7 @@ func (s *Server) handleCampaignUpdate(w http.ResponseWriter, r *http.Request) {
 			"TemplateID": templateID, "PageID": pageID, "ProfileID": profileID,
 			"GroupIDs": strset(groupIDs), "PublicBaseURL": r.FormValue("public_base_url"),
 			"Kind": kind, "RedirectURL": redirectInput, "TrackOpens": trackOpens, "TrustedDelivery": trustedDelivery, "Route": deliveryRoute,
+			"VPSURL": r.FormValue("vps_url"),
 		}
 		s.render(w, r, http.StatusBadRequest, "campaigns.html", data)
 	}
@@ -431,16 +476,30 @@ func (s *Server) handleCampaignUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pageArg, redirectArg := pageID, ""
-	if kind == "public" {
+	var vpsURL string
+	var vpsEnc []byte
+	switch kind {
+	case "public":
 		u, rok := sanitizeRedirectURL(redirectInput)
 		if !rok {
 			fail("Public rejim üçün http:// və ya https:// ilə başlayan real URL daxil edin.")
 			return
 		}
 		pageArg, redirectArg = "", u
-	} else if pageID == "" {
-		fail("Açılış səhifəsi seçin və ya Public rejimə keçin.")
-		return
+	case "external":
+		u, enc, msg := s.parseExternalConfig(r, id)
+		if msg != "" {
+			fail(msg)
+			return
+		}
+		pageArg = ""
+		vpsURL, vpsEnc = u, enc
+		publicURL, wantTunnel = u, false
+	default:
+		if pageID == "" {
+			fail("Açılış səhifəsi seçin və ya Public rejimə keçin.")
+			return
+		}
 	}
 	if !urlOK {
 		fail("Public URL http:// və ya https:// ilə başlamalıdır.")
@@ -468,7 +527,7 @@ func (s *Server) handleCampaignUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ok, err := s.store.UpdateCampaignConfig(r.Context(), id, name, authID, templateID, pageArg, profileID, publicURL, kind, redirectArg, deliveryRoute, wantTunnel, trackOpens, trustedDelivery)
+	ok, err := s.store.UpdateCampaignConfig(r.Context(), id, name, authID, templateID, pageArg, profileID, publicURL, kind, redirectArg, deliveryRoute, vpsURL, vpsEnc, wantTunnel, trackOpens, trustedDelivery)
 	if err != nil {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
@@ -516,12 +575,16 @@ func (s *Server) handleCampaignDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	filter := parseResultFilter(r)
 	stats, _ := s.store.CampaignStats(r.Context(), id)
 	camp, _ := s.store.GetCampaign(r.Context(), id)
 	events, _ := s.store.ListEventsDetailed(r.Context(), id)
-	results, _ := s.store.ListResultsDetailed(r.Context(), id)
+	results, _ := s.store.ListResultsFiltered(r.Context(), id, filter)
 	hits, _ := s.store.ListHitsDetailed(r.Context(), id)
 	groups, _ := s.store.CampaignStatsByGroup(r.Context(), id)
+	campGroups, _ := s.store.CampaignGroups(r.Context(), id)
+	subRows, _ := s.store.ListSubmissionFields(r.Context(), id)
+	submissions := buildSubmissionViews(subRows, s.cfg.EncryptionKey)
 	pct := percentages(stats)
 	// RiskLevel is the single source of truth for the band; translate the label
 	// per the viewer's language from its status class instead of the raw AZ text.
@@ -536,6 +599,33 @@ func (s *Server) handleCampaignDetail(w http.ResponseWriter, r *http.Request) {
 	riskLabel := s.t(r, riskKey)
 	_, hostURL := s.listenerData(r)
 	snap, _ := s.buildCampaignSnapshot(r, id)
+
+	// Filter UI state: localized status options + a query string that the CSV
+	// export link reuses so the download mirrors the on-screen filter exactly.
+	statusOptions := []map[string]string{
+		{"Val": "scheduled", "Label": s.t(r, "campd.st_scheduled")},
+		{"Val": "sent", "Label": s.t(r, "campd.f_sent")},
+		{"Val": "opened", "Label": s.t(r, "campd.f_opened")},
+		{"Val": "clicked", "Label": s.t(r, "campd.f_clicked")},
+		{"Val": "submitted", "Label": s.t(r, "campd.f_submitted")},
+		{"Val": "reported", "Label": s.t(r, "campd.st_reported")},
+		{"Val": "error", "Label": s.t(r, "campd.st_error")},
+	}
+	filterQS := ""
+	if filter.Status != "" || filter.GroupID != "" || filter.Query != "" {
+		v := url.Values{}
+		if filter.Status != "" {
+			v.Set("status", filter.Status)
+		}
+		if filter.GroupID != "" {
+			v.Set("group", filter.GroupID)
+		}
+		if filter.Query != "" {
+			v.Set("q", filter.Query)
+		}
+		filterQS = "?" + v.Encode()
+	}
+
 	s.render(w, r, http.StatusOK, "campaign_detail.html", map[string]any{
 		"C":             view,
 		"Camp":          camp,
@@ -547,6 +637,11 @@ func (s *Server) handleCampaignDetail(w http.ResponseWriter, r *http.Request) {
 		"LiveSnapshot":  string(snap),
 		"Results":       results,
 		"Groups":        groups,
+		"CampGroups":    campGroups,
+		"Submissions":   submissions,
+		"Filter":        filter,
+		"StatusOptions": statusOptions,
+		"FilterQS":      filterQS,
 		"RiskLabel":     riskLabel,
 		"RiskClass":     riskClass,
 		"NowLocal":      time.Now().Format("2006-01-02T15:04"),

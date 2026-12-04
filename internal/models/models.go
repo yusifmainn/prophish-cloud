@@ -139,6 +139,12 @@ type Campaign struct {
 	// (real opens arrive within seconds of send), long for external (catches
 	// delivery-time prefetch). Trusted mode ignores it.
 	DeliveryRoute string
+	// VPSPullURL / VPSPullTokenSet describe 'external' campaigns: the VPS domain
+	// is the public face (no tunnel) and ProPhish pulls opens/clicks/submissions
+	// from the VPS API. The API Bearer token is stored encrypted; only its
+	// presence is exposed here (for the edit form), never the secret itself.
+	VPSPullURL      string
+	VPSPullTokenSet bool
 }
 
 type CampaignResult struct {

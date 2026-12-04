@@ -26,6 +26,7 @@ import (
 	"prophish/internal/server"
 	"prophish/internal/store"
 	"prophish/internal/tunnelmgr"
+	"prophish/internal/vpspoll"
 )
 
 // refreshInfraPrefixes fetches the announced IPv4 prefixes of the configured
@@ -170,6 +171,10 @@ func main() {
 	defer bgCancel()
 	go launcher.RunScheduler(bgCtx)
 	go imappoll.New(st, cfg.EncryptionKey).Run(bgCtx)
+	// VPS pull worker: every active 'external' campaign is pulled from its own
+	// VPS (per-campaign URL + API token configured in the UI) over outbound
+	// HTTPS — no tunnel, no inbound connectivity to this host.
+	go vpspoll.New(st, cfg.EncryptionKey, cfg.VPSPullInterval).Run(bgCtx)
 
 	srv, err := server.NewServer(cfg, st, sessions, launcher, tunnels, detector)
 	if err != nil {
@@ -226,7 +231,7 @@ func main() {
 
 	publicServer := &http.Server{
 		Addr:              cfg.PublicAddr,
-		Handler:           publicsrv.NewServer(st, cfg.PublicBaseURL, cfg.TrustedProxies).Router(),
+		Handler:           publicsrv.NewServer(st, cfg.PublicBaseURL, cfg.TrustedProxies, cfg.EncryptionKey).Router(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      20 * time.Second,

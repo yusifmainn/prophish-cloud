@@ -10,7 +10,7 @@
     <div class="act">
       <a class="btn secondary" href="/campaigns/{{.C.ID}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>{{t "campd.refresh"}}</a>
       <a class="btn secondary" href="/campaigns/{{.C.ID}}/report.pdf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>{{t "campd.pdf_report"}}</a>
-      <a class="btn secondary" href="/campaigns/{{.C.ID}}/export.csv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>{{t "campd.csv_export"}}</a>
+      <a class="btn secondary" href="/campaigns/{{.C.ID}}/export.csv{{.FilterQS}}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12m0 0l-4-4m4 4l4-4M5 21h14"/></svg>{{t "campd.csv_export"}}</a>
     </div>
     {{end}}
   </div>
@@ -94,6 +94,8 @@
       <tr><th>{{t "campd.template"}}</th><td>{{.C.TemplateName}}</td></tr>
       {{if eq .Camp.Kind "public"}}
       <tr><th>{{t "campd.real_url"}}</th><td><code>{{.Camp.RedirectURL}}</code></td></tr>
+      {{else if eq .Camp.Kind "external"}}
+      <tr><th>{{t "campd.vps_url"}}</th><td><code>{{.Camp.VPSPullURL}}</code> <span class="muted">{{t "campd.vps_pull_note"}}</span></td></tr>
       {{else}}
       <tr><th>{{t "campd.landing_page"}}</th><td>{{.C.PageName}}</td></tr>
       {{end}}
@@ -119,16 +121,48 @@
   {{end}}
 
   <div class="card">
-    <h2>{{t "campd.results_by_target"}}</h2>
+    <h2>{{t "campd.results_by_target"}} <span class="muted" style="font-size:13px;font-weight:400">({{len .Results}})</span></h2>
+    <form method="get" action="/campaigns/{{.C.ID}}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+      <select name="status" style="max-width:190px">
+        <option value="">{{t "common.status"}}: {{t "campd.f_all"}}</option>
+        {{range .StatusOptions}}<option value="{{.Val}}" {{if eq .Val $.Filter.Status}}selected{{end}}>{{.Label}}</option>{{end}}
+      </select>
+      <select name="group" style="max-width:220px">
+        <option value="">{{t "campd.f_group"}}: {{t "campd.f_all"}}</option>
+        {{range .CampGroups}}<option value="{{.ID}}" {{if eq .ID $.Filter.GroupID}}selected{{end}}>{{.Name}}</option>{{end}}
+      </select>
+      <input type="search" name="q" value="{{.Filter.Query}}" placeholder="{{t "campd.f_search"}}" style="max-width:240px">
+      <button class="btn secondary" type="submit">{{t "campd.apply_filter"}}</button>
+      {{if .FilterQS}}<a class="btn secondary" href="/campaigns/{{.C.ID}}">{{t "campd.reset_filter"}}</a>{{end}}
+    </form>
     <table>
       <thead><tr><th>Email</th><th>{{t "common.name"}}</th><th>{{t "common.position"}}</th><th>{{t "common.status"}}</th><th>{{t "campd.f_sent"}}</th></tr></thead>
       <tbody>
         {{range .Results}}
         <tr><td>{{.Email}}</td><td>{{.FirstName}} {{.LastName}}</td><td class="muted">{{.Position}}</td><td>{{template "targetpill" .Status}}</td><td class="muted">{{if .SentAt}}{{lt "01-02 15:04" .SentAt}}{{else}}—{{end}}</td></tr>
-        {{else}}<tr><td colspan="5" class="muted">{{t "campd.no_targets"}}</td></tr>{{end}}
+        {{else}}<tr><td colspan="5" class="muted">{{if .FilterQS}}{{t "campd.no_match"}}{{else}}{{t "campd.no_targets"}}{{end}}</td></tr>{{end}}
       </tbody>
     </table>
   </div>
+
+  {{if .Submissions}}
+  <div class="card">
+    <h2>{{t "campd.submissions_title"}}</h2>
+    <p class="hint">{{t "campd.submissions_hint"}}</p>
+    <table>
+      <thead><tr><th>Email</th><th>{{t "campd.time"}}</th><th>{{t "campd.submitted_fields"}}</th></tr></thead>
+      <tbody>
+        {{range .Submissions}}
+        <tr>
+          <td>{{.Email}}</td>
+          <td class="muted">{{lt "01-02 15:04:05" .At}}</td>
+          <td>{{range .Fields}}<div><span class="muted">{{.Name}}:</span> {{.Value}}</div>{{end}}</td>
+        </tr>
+        {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{end}}
 
   <div class="card">
     <h2>{{t "campd.event_history"}}</h2>

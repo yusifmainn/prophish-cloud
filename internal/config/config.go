@@ -57,6 +57,10 @@ type Config struct {
 	// ProviderName is the service-provider company shown as "Xidmətverən" on
 	// client-facing PDF reports (PROPHISH_PROVIDER_NAME). Empty → "PROPhish".
 	ProviderName string
+	// VPSPullInterval is how often the vpspoll worker pulls each 'external'
+	// campaign's events from its VPS (PROPHISH_VPS_PULL_INTERVAL, default 15s).
+	// The VPS URL and API token are configured PER CAMPAIGN in the UI.
+	VPSPullInterval time.Duration
 }
 
 // Load reads configuration from the process environment. If a .env file exists in the
@@ -121,6 +125,7 @@ func Load() (*Config, error) {
 	c.HumanCIDRs = parseCIDRs(getenv("PROPHISH_HUMAN_CIDRS", ""))
 	c.DatacenterListURL = strings.TrimSpace(getenv("PROPHISH_DC_LIST_URL", ""))
 	c.ProviderName = strings.TrimSpace(getenv("PROPHISH_PROVIDER_NAME", ""))
+	c.VPSPullInterval = secondsEnv("PROPHISH_VPS_PULL_INTERVAL")
 
 	return c, nil
 }

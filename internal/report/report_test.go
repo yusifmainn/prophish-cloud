@@ -25,6 +25,14 @@ func TestGeneratePDF(t *testing.T) {
 			{Name: "Satış və Marketinq", Total: 40, Sent: 39, Clicked: 15, Submitted: 7, Reported: 6},
 			{Name: "İnsan Resursları", Total: 25, Sent: 24, Clicked: 8, Submitted: 3, Reported: 6},
 		},
+		Activity: []ActivityRow{
+			{Email: "eli@nümunə.az", Type: "email_sent", CreatedAt: time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)},
+			{Email: "eli@nümunə.az", Type: "email_opened", IP: "10.30.22.5", UserAgent: "Microsoft Outlook 16.0", CreatedAt: time.Date(2026, 11, 9, 9, 2, 0, 0, time.UTC)},
+			{Email: "eli@nümunə.az", Type: "link_clicked", IP: "10.30.22.5", UserAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", CreatedAt: time.Date(2026, 11, 9, 9, 5, 0, 0, time.UTC)},
+			{Email: "aydın@nümunə.az", Type: "email_opened", IP: "85.132.90.11", UserAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)", CreatedAt: time.Date(2026, 11, 9, 9, 41, 0, 0, time.UTC)},
+			{Email: "aydın@nümunə.az", Type: "data_submitted", IP: "85.132.90.11", UserAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)", CreatedAt: time.Date(2026, 11, 9, 9, 44, 0, 0, time.UTC)},
+			{Email: "aydın@nümunə.az", Type: "email_reported", CreatedAt: time.Date(2026, 11, 9, 10, 7, 0, 0, time.UTC)},
+		},
 	}
 	b, err := Generate(data)
 	if err != nil {

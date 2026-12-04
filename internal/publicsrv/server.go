@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -16,20 +17,24 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"prophish/internal/auth"
 	"prophish/internal/store"
 )
 
 // Server is the public-facing listener that targets interact with. It serves
-// landing pages and records tracking events. It deliberately captures NO
-// submitted form values — only the fact that an interaction happened.
+// landing pages and records tracking events. On form submission it captures
+// NON-SECRET fields only (name/surname/email — the awareness "evidence");
+// password-bearing fields are dropped before storage, and stored values are
+// encrypted at rest with encKey.
 type Server struct {
 	store   *store.Store
 	baseURL string
 	trusted []*net.IPNet // proxies whose X-Forwarded-For we honor
+	encKey  []byte       // encrypts captured submission-field values at rest
 }
 
-func NewServer(st *store.Store, baseURL string, trusted []*net.IPNet) *Server {
-	return &Server{store: st, baseURL: strings.TrimRight(baseURL, "/"), trusted: trusted}
+func NewServer(st *store.Store, baseURL string, trusted []*net.IPNet, encKey []byte) *Server {
+	return &Server{store: st, baseURL: strings.TrimRight(baseURL, "/"), trusted: trusted, encKey: encKey}
 }
 
 func (s *Server) Router() http.Handler {
@@ -628,6 +633,16 @@ func (s *Server) serveTracked(w http.ResponseWriter, r *http.Request, t *store.T
 	// CHECK), fall back to the neutral awareness notice rather than a broken 302.
 	if t.CampaignKind == "public" {
 		if dest := strings.TrimSpace(t.CampaignRedirectURL); dest != "" {
+			// Placeholders let an EXTERNALLY hosted form (e.g. a static VPS page)
+			// post back to this server through the same gateway: {{.Token}} is
+			// the per-target token, {{.BaseURL}} the current public base URL.
+			// Without placeholders the redirect is byte-identical to before.
+			dest = expandRedirectURL(dest, token, func() string {
+				if camp, err := s.store.GetCampaign(r.Context(), t.CampaignID); err == nil && camp.PublicBaseURL != "" {
+					return strings.TrimRight(camp.PublicBaseURL, "/")
+				}
+				return s.baseURL
+			})
 			http.Redirect(w, r, dest, http.StatusFound)
 			return
 		}
@@ -666,8 +681,25 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	// IMPORTANT: we intentionally do NOT read or store r.PostForm values.
-	// Only the fact of submission is recorded, for awareness reporting.
+	// Capture the submission's NON-SECRET fields as evidence (ad, soyad, email
+	// və s.). Secret-looking fields are dropped by name BEFORE any storage; the
+	// kept values are encrypted with the deployment credential key. A body
+	// parse/encrypt failure never blocks the submission fact below.
+	if form, ok := readSubmitForm(w, r); ok {
+		if fields := filterSubmissionFields(form); len(fields) > 0 {
+			enc := make([]store.SubmissionField, 0, len(fields))
+			for _, f := range fields {
+				b, err := auth.Encrypt(s.encKey, []byte(f.Value))
+				if err != nil {
+					continue
+				}
+				enc = append(enc, store.SubmissionField{Name: f.Name, ValueEnc: b})
+			}
+			if len(enc) > 0 {
+				_ = s.store.RecordSubmissionFields(r.Context(), t.CampaignID, t.ResultID, enc, time.Now())
+			}
+		}
+	}
 	s.countInteraction(r, t, "submit", time.Now(), "submitted", "data_submitted", "suspected_submit")
 
 	redirect := t.RedirectURL
@@ -680,11 +712,79 @@ func (s *Server) handleSubmit(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 
+// readSubmitForm parses the submitted form with a hard 64 KiB body cap.
+// ParseMultipartForm (not ParseForm) so multipart/clone forms are captured too;
+// the cap keeps any multipart temp-file use negligible. A read/parse failure is
+// non-fatal: the submission fact is still recorded, the fields are not.
+func readSubmitForm(w http.ResponseWriter, r *http.Request) (map[string][]string, bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseMultipartForm(64 << 10); err != nil {
+		return nil, false
+	}
+	return r.PostForm, true
+}
+
+// filterSubmissionFields extracts the "evidence" fields from a submitted
+// landing form. The request body carries no input types, so secret fields are
+// dropped by NAME; values are trimmed, capped at 200 runes, and the whole
+// result is bounded at 20 fields so a crafted POST cannot bloat the database.
+func filterSubmissionFields(form map[string][]string) []struct{ Name, Value string } {
+	var out []struct{ Name, Value string }
+	for k, vals := range form {
+		if isSecretField(k) {
+			continue
+		}
+		v := ""
+		if len(vals) > 0 {
+			v = vals[0]
+		}
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if rs := []rune(v); len(rs) > 200 {
+			v = string(rs[:200]) + "…"
+		}
+		out = append(out, struct{ Name, Value string }{Name: k, Value: v})
+		if len(out) >= 20 {
+			break
+		}
+	}
+	return out
+}
+
+// isSecretField reports whether a form field name plausibly carries a password
+// or another secret. Landing pages are cloned third-party markup, so the check
+// is deliberately broad (EN/AZ/RU spellings); a false positive only drops an
+// evidence field, while a false negative would store a real credential.
+func isSecretField(name string) bool {
+	n := strings.ToLower(name)
+	for _, needle := range []string{"pass", "pwd", "parol", "парол", "otp", "pin", "cvv", "cvc"} {
+		if strings.Contains(n, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 type landingData struct {
 	FirstName string
 	LastName  string
 	Position  string
 	SubmitURL string
+}
+
+// expandRedirectURL substitutes the placeholders an externally hosted form
+// needs to post back to this server: {{.Token}} is the per-target result token,
+// {{.BaseURL}} the current public base (gateway) URL. Both are URL-escaped so
+// they are safe inside query parameters. baseFor is called lazily — only when
+// the BaseURL placeholder is actually used (it may need a DB lookup).
+func expandRedirectURL(dest, token string, baseFor func() string) string {
+	dest = strings.ReplaceAll(dest, "{{.Token}}", url.QueryEscape(token))
+	if strings.Contains(dest, "{{.BaseURL}}") {
+		dest = strings.ReplaceAll(dest, "{{.BaseURL}}", url.QueryEscape(baseFor()))
+	}
+	return dest
 }
 
 func renderLanding(tmpl string, d landingData) string {

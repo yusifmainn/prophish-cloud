@@ -9,7 +9,7 @@ Müqavilə bağladığınız müştəri təşkilatlarda, yazılı icazə əsası
 
 ## Əsas təhlükəsizlik və privacy prinsipləri
 
-- 🔒 **Parollar saxlanılmır.** Landing səhifəsində işçi forma göndərəndə yalnız *göndərmə faktı* qeyd olunur. Daxil edilən dəyərlər (istifadəçi adı, parol) **oxunmur və yazılmır**. (Canlı testlə təsdiqləndi: DB-də 0 leak.)
+- 🔒 **Parollar saxlanılmır.** Landing səhifəsində işçi forma göndərəndə *göndərmə faktı* qeyd olunur; parol sahələri **oxunmur və yazılmır**. Qeyri-parol sahələr (ad, soyad, email və s.) sübut kimi **AES-256-GCM ilə şifrələnmiş** saxlanılır və yalnız admin panelin kampaniya səhifəsində göstərilir (müştəri PDF hesabatına düşmür).
 - 🧱 **İki ayrı server:** *admin panel* (yalnız sizin komanda, VPN arxasında) və *public server* (işçilərin gördüyü, yalnız `/t/`, `/p/`, `/s/` yolları).
 - 📝 **İcazə şərti:** Kampaniya yalnız müştəri üçün *etibarlı yazılı icazə (Authorization/RoE)* mövcud olduqda göndərilə bilir. Göndərmə mühərriki bunu hər dəfə yenidən yoxlayır.
 - 🏢 **Multi-tenant:** Hər müştərinin məlumatı `client_id` ilə izolə olunur.
@@ -58,7 +58,7 @@ Müqavilə bağladığınız müştəri təşkilatlarda, yazılı icazə əsası
 | OneDrive / SharePoint paylaşılan sənəd (adla şəxsiləşdirilir) | Sənəd paylaşımı |
 | IT parol müddəti bitmə portalı (brend-müstəqil) | Bildiriş portalı |
 
-**Privacy-by-design saxlanılır:** bütün səhifələr formaları `{{.SubmitURL}}`-ə göndərir — daxil edilən dəyərlər oxunmur/saxlanmır, yalnız göndərmə faktı qeyd olunur.
+**Privacy-by-design saxlanılır:** bütün səhifələr formaları `{{.SubmitURL}}`-ə göndərir — parol sahələri oxunmur/saxlanmır; qeyri-parol sahələr (ad, soyad, email) sübut kimi şifrələnmiş saxlanılır və yalnız admin paneldə göstərilir.
 
 **Outlook uyğunluğu:** email şablonları Outlook-un (Word render mühərriki) tələblərinə görə qurulub — cədvəl-əsaslı struktur, inline stillər, `bgcolor` düymələr (VML/şərti şərhlər yox, çünki `html/template` HTML şərhlərini silir), preheader və «linki brauzerə kopyala» ehtiyat sətri. Eyni lure-lar `samples/library-*.eml` kimi də gəlir (multipart/alternative, UTF-8) — *Şablonlar → Email import* vasitəsilə idxal edilə və ya birbaşa Outlook-da açıla bilər.
 

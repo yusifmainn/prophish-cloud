@@ -35,6 +35,16 @@ type GroupStat struct {
 	Reported  int
 }
 
+// ActivityRow is one human activity entry for the full journal (kept local so
+// this package has no store dep).
+type ActivityRow struct {
+	Email     string
+	Type      string // email_sent / email_opened / link_clicked / data_submitted / email_reported
+	IP        string
+	UserAgent string
+	CreatedAt time.Time
+}
+
 // Data is everything the report needs. Counts are absolute; percentages are
 // computed here against Total.
 type Data struct {
@@ -54,6 +64,11 @@ type Data struct {
 	Reported  int
 
 	Groups []GroupStat
+
+	// Activity is the full human activity log (oldest first) behind the origin
+	// and 15-minute statistics; ActivityTruncated reports a hit row cap.
+	Activity          []ActivityRow
+	ActivityTruncated bool
 }
 
 // palette — the app's design-system tokens (layout.html :root, light theme),
@@ -272,10 +287,143 @@ func Generate(d Data) ([]byte, error) {
 		pdf.Ln(4)
 	}
 
+	// ---- Origin breakdown: internal vs external network ----
+	if len(d.Activity) > 0 {
+		sectionTitle(pdf, left, "Şəbəkə mənbəsi üzrə statistika")
+		oc := []struct {
+			label string
+			typ   string
+		}{
+			{"Açıldı", "email_opened"},
+			{"Kliklədi", "link_clicked"},
+			{"Məlumat verdi", "data_submitted"},
+		}
+		cols := []float64{44, 42, 42, 30}
+		headers := []string{"Göstərici", "Daxili şəbəkə", "Xarici şəbəkə", "Mənbəsiz"}
+		pdf.SetFont("DejaVu", "B", 9)
+		setFill(colTrack)
+		setText(colInk)
+		for i, h := range headers {
+			pdf.CellFormat(cols[i], 7, h, "", 0, alignFor(i), true, 0, "")
+		}
+		pdf.Ln(7)
+		pdf.SetFont("DejaVu", "", 9)
+		for _, row := range oc {
+			c := countOrigins(d.Activity, row.typ)
+			pdf.SetX(left)
+			setText(colInk)
+			pdf.CellFormat(cols[0], 6.5, row.label, "B", 0, "L", false, 0, "")
+			originShareCell(pdf, cols[1], c.internal, c.total())
+			originShareCell(pdf, cols[2], c.external, c.total())
+			setText(colInk)
+			pdf.CellFormat(cols[3], 6.5, fmt.Sprintf("%d", c.none), "B", 1, "C", false, 0, "")
+		}
+		pdf.Ln(1)
+		pdf.SetFont("DejaVu", "", 8)
+		setText(colMuted)
+		pdf.MultiCell(contentW, 4, "«Daxili» — ictimaiyyətə açıq olmayan (LAN) IP ünvanından gələn müraciət; «Mənbəsiz» — IP qeydə alınmayan qeyd (məs. IMAP ilə bildiriş).", "", "L", false)
+		pdf.Ln(3)
+	}
+
+	// ---- Activity timeline: 15-minute buckets ----
+	if buckets := openClickBuckets(d.Activity); len(buckets) > 0 {
+		sectionTitle(pdf, left, "Aktivlik qrafiki — 15 dəqiqəlik interval (açılma + klik)")
+		peak, quiet, hasQuiet := peakAndQuiet(buckets)
+		multiDay := buckets[0].start.Format("02.01.2006") != buckets[len(buckets)-1].start.Format("02.01.2006")
+		bucketLabel := func(b activityBucket) string {
+			end := b.start.Add(15 * time.Minute)
+			if multiDay {
+				return b.start.Format("02.01 15:04") + "–" + end.Format("02.01 15:04")
+			}
+			return b.start.Format("15:04") + "–" + end.Format("15:04")
+		}
+		pdf.SetFont("DejaVu", "", 9)
+		setText(colInk)
+		summary := "Pik: " + bucketLabel(peak) + "  (" + fmt.Sprintf("%d hadisə)", peak.count)
+		if hasQuiet {
+			summary += "      Ən sakit: " + bucketLabel(quiet) + "  (" + fmt.Sprintf("%d hadisə)", quiet.count)
+		}
+		pdf.CellFormat(contentW, 5, summary, "", 1, "L", false, 0, "")
+		pdf.Ln(2)
+		// The rows draw Rects at a Y captured BEFORE the first CellFormat; if a
+		// row straddles the bottom margin, fpdf would break the page mid-row and
+		// the Rects would land at the stale Y on the fresh page. So each row
+		// starts a new page BEFORE any drawing when it does not fully fit.
+		trigger := pageBreakTrigger(pdf)
+		for _, b := range buckets {
+			const rowH = 5.2
+			if pdf.GetY()+rowH > trigger {
+				pdf.AddPage()
+			}
+			rowY := pdf.GetY()
+			label := bucketLabel(b)
+			tag := ""
+			if b.start.Equal(peak.start) {
+				tag = "  ◄ PİK"
+			} else if hasQuiet && b.start.Equal(quiet.start) {
+				tag = "  ◄ MİN"
+			}
+			pdf.SetFont("DejaVu", "", 8.5)
+			setText(colInk)
+			if tag != "" {
+				pdf.SetFont("DejaVu", "B", 8.5)
+				setText(colWarn)
+			}
+			pdf.SetXY(left, rowY)
+			pdf.CellFormat(40, 5.2, label+tag, "", 0, "L", false, 0, "")
+			trackX := left + 42
+			trackW := contentW - 42 - 12
+			setFill(colTrack)
+			pdf.Rect(trackX, rowY+1, trackW, 3.4, "F")
+			if b.count > 0 {
+				setFill(colInfo)
+				pdf.Rect(trackX, rowY+1, trackW*float64(b.count)/float64(peak.count), 3.4, "F")
+			}
+			pdf.SetFont("DejaVu", "", 8.5)
+			setText(colInk)
+			pdf.SetXY(trackX+trackW+2, rowY)
+			pdf.CellFormat(10, 5.2, fmt.Sprintf("%d", b.count), "", 1, "L", false, 0, "")
+		}
+		pdf.Ln(4)
+	}
+
+	// ---- Full activity journal ----
+	if len(d.Activity) > 0 {
+		sectionTitle(pdf, left, "Tam aktivlik jurnalı")
+		if d.ActivityTruncated {
+			pdf.SetFont("DejaVu", "", 8)
+			setText(colWarn)
+			pdf.CellFormat(contentW, 4.5, "Qeyd: fəaliyyət çox olduğu üçün jurnal ilk 5000 qeydlə məhdudlaşdırılıb (xronoloji ardıcıllıqla).", "", 1, "L", false, 0, "")
+		}
+		cols := []float64{27, 24, 42, 24, 15, 48}
+		headers := []string{"Tarix / saat", "Hadisə", "İşçi", "IP ünvanı", "Mənbə", "User-Agent"}
+		pdf.SetFont("DejaVu", "B", 8.5)
+		setFill(colTrack)
+		setText(colInk)
+		for i, h := range headers {
+			pdf.CellFormat(cols[i], 6.5, h, "", 0, alignFor(i), true, 0, "")
+		}
+		pdf.Ln(6.5)
+		pdf.SetFont("DejaVu", "", 8)
+		for _, a := range d.Activity {
+			setText(colInk)
+			pdf.CellFormat(cols[0], 5.5, a.CreatedAt.In(time.Local).Format("02.01.2006 15:04"), "B", 0, "L", false, 0, "")
+			c := eventColor(a.Type)
+			setText(c)
+			pdf.CellFormat(cols[1], 5.5, eventLabel(a.Type), "B", 0, "L", false, 0, "")
+			setText(colInk)
+			pdf.CellFormat(cols[2], 5.5, trim(a.Email, 28), "B", 0, "L", false, 0, "")
+			pdf.CellFormat(cols[3], 5.5, trim(a.IP, 15), "B", 0, "L", false, 0, "")
+			pdf.CellFormat(cols[4], 5.5, originOf(a.IP), "B", 0, "C", false, 0, "")
+			pdf.CellFormat(cols[5], 5.5, trim(a.UserAgent, 44), "B", 1, "L", false, 0, "")
+		}
+		pdf.Ln(4)
+	}
+
 	// ---- Privacy note ----
 	setFill([3]int{244, 247, 252})
 	noteY := pdf.GetY()
-	pdf.Rect(left, noteY, contentW, 14, "F")
+	pdf.Rect(left, noteY, contentW, 18, "F")
 	pdf.SetXY(left+4, noteY+2.5)
 	pdf.SetFont("DejaVu", "B", 9)
 	setText(colOK)
@@ -283,7 +431,7 @@ func Generate(d Data) ([]byte, error) {
 	pdf.SetX(left + 4)
 	pdf.SetFont("DejaVu", "", 8.5)
 	setText(colInk)
-	pdf.MultiCell(contentW-8, 4.2, "Bu simulyasiyada işçilərin daxil etdiyi heç bir parol və ya məlumat saxlanılmır — yalnız formanın göndərildiyi faktı qeyd olunur.", "", "L", false)
+	pdf.MultiCell(contentW-8, 4.2, "Parol sahələri heç vaxt oxunmur və saxlanılmır. Qeyri-parol sahələr (ad, soyad, email) sübut kimi şifrələnmiş saxlanılır; bu hesabatda yalnız forma göndərişinin faktı göstərilir, daxil edilən dəyərlər hesabatda yer almır.", "", "L", false)
 
 	// (the footer is rendered by SetFooterFunc on every page)
 
@@ -319,6 +467,21 @@ func alignFor(i int) string {
 		return "L"
 	}
 	return "C"
+}
+
+// originShareCell renders "n (p%)" centred for the internal/external table.
+func originShareCell(pdf *fpdf.Fpdf, w float64, n, total int) {
+	pdf.SetTextColor(colInk[0], colInk[1], colInk[2])
+	pdf.CellFormat(w, 6.5, fmt.Sprintf("%d (%d%%)", n, pct(n, total)), "B", 0, "C", false, 0, "")
+}
+
+// pageBreakTrigger mirrors fpdf's internal auto-page-break threshold (page
+// height minus bottom margin). fpdf does not export it; recomputing from
+// GetPageSize/GetMargins keeps the value exact.
+func pageBreakTrigger(pdf *fpdf.Fpdf) float64 {
+	_, h := pdf.GetPageSize()
+	_, _, _, b := pdf.GetMargins()
+	return h - b
 }
 
 func nz(s string) string {

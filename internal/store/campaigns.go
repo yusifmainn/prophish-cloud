@@ -6,12 +6,12 @@ import (
 	"prophish/internal/models"
 )
 
-func (s *Store) CreateCampaign(c ctx, clientID, authID, name, templateID, pageID, profileID, createdBy, publicBaseURL, kind, redirectURL, deliveryRoute string, tunnelManaged, trackOpens, trustedDelivery bool) (string, error) {
+func (s *Store) CreateCampaign(c ctx, clientID, authID, name, templateID, pageID, profileID, createdBy, publicBaseURL, kind, redirectURL, deliveryRoute, vpsPullURL string, vpsTokenEnc []byte, tunnelManaged, trackOpens, trustedDelivery bool) (string, error) {
 	var id string
 	err := s.db.QueryRow(c,
-		`INSERT INTO campaigns (client_id, authorization_id, name, template_id, landing_page_id, sending_profile_id, created_by, public_base_url, tunnel_managed, kind, redirect_url, track_opens, trusted_delivery, delivery_route)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-		clientID, authID, name, templateID, nullIfEmpty(pageID), profileID, nullIfEmpty(createdBy), publicBaseURL, tunnelManaged, kind, redirectURL, trackOpens, trustedDelivery, deliveryRoute).Scan(&id)
+		`INSERT INTO campaigns (client_id, authorization_id, name, template_id, landing_page_id, sending_profile_id, created_by, public_base_url, tunnel_managed, kind, redirect_url, track_opens, trusted_delivery, delivery_route, vps_pull_url, vps_pull_token_enc)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,
+		clientID, authID, name, templateID, nullIfEmpty(pageID), profileID, nullIfEmpty(createdBy), publicBaseURL, tunnelManaged, kind, redirectURL, trackOpens, trustedDelivery, deliveryRoute, vpsPullURL, vpsTokenEnc).Scan(&id)
 	return id, err
 }
 
@@ -43,11 +43,13 @@ func (s *Store) GetCampaign(c ctx, id string) (*models.Campaign, error) {
 	var m models.Campaign
 	err := s.db.QueryRow(c,
 		`SELECT id, client_id, authorization_id, name, template_id, coalesce(landing_page_id::text,''), sending_profile_id,
-		        status, launch_at, send_by, completed_at, archived, created_at, public_base_url, tunnel_managed, kind, redirect_url, track_opens, trusted_delivery, delivery_route
+		        status, launch_at, send_by, completed_at, archived, created_at, public_base_url, tunnel_managed, kind, redirect_url, track_opens, trusted_delivery, delivery_route,
+		        vps_pull_url, (vps_pull_token_enc IS NOT NULL)
 		   FROM campaigns WHERE id=$1`, id).
 		Scan(&m.ID, &m.ClientID, &m.AuthorizationID, &m.Name, &m.TemplateID, &m.LandingPageID,
 			&m.SendingProfileID, &m.Status, &m.LaunchAt, &m.SendBy, &m.CompletedAt, &m.Archived, &m.CreatedAt,
-			&m.PublicBaseURL, &m.TunnelManaged, &m.Kind, &m.RedirectURL, &m.TrackOpens, &m.TrustedDelivery, &m.DeliveryRoute)
+			&m.PublicBaseURL, &m.TunnelManaged, &m.Kind, &m.RedirectURL, &m.TrackOpens, &m.TrustedDelivery, &m.DeliveryRoute,
+			&m.VPSPullURL, &m.VPSPullTokenSet)
 	if err != nil {
 		return nil, err
 	}
@@ -139,11 +141,11 @@ func (s *Store) DeleteCampaign(c ctx, id string) error {
 // a launched campaign's record stays faithful to what was actually sent. Returns
 // true only if a draft was updated. Target groups are regenerated separately via
 // DeleteResultsForCampaign + CreateResults.
-func (s *Store) UpdateCampaignConfig(c ctx, id, name, authID, templateID, pageID, profileID, publicBaseURL, kind, redirectURL, deliveryRoute string, tunnelManaged, trackOpens, trustedDelivery bool) (bool, error) {
+func (s *Store) UpdateCampaignConfig(c ctx, id, name, authID, templateID, pageID, profileID, publicBaseURL, kind, redirectURL, deliveryRoute, vpsPullURL string, vpsTokenEnc []byte, tunnelManaged, trackOpens, trustedDelivery bool) (bool, error) {
 	tag, err := s.db.Exec(c,
-		`UPDATE campaigns SET name=$2, authorization_id=$3, template_id=$4, landing_page_id=$5, sending_profile_id=$6, public_base_url=$7, tunnel_managed=$8, kind=$9, redirect_url=$10, track_opens=$11, trusted_delivery=$12, delivery_route=$13
+		`UPDATE campaigns SET name=$2, authorization_id=$3, template_id=$4, landing_page_id=$5, sending_profile_id=$6, public_base_url=$7, tunnel_managed=$8, kind=$9, redirect_url=$10, track_opens=$11, trusted_delivery=$12, delivery_route=$13, vps_pull_url=$14, vps_pull_token_enc=$15
 		   WHERE id=$1 AND status='draft'`,
-		id, name, authID, templateID, nullIfEmpty(pageID), profileID, publicBaseURL, tunnelManaged, kind, redirectURL, trackOpens, trustedDelivery, deliveryRoute)
+		id, name, authID, templateID, nullIfEmpty(pageID), profileID, publicBaseURL, tunnelManaged, kind, redirectURL, trackOpens, trustedDelivery, deliveryRoute, vpsPullURL, vpsTokenEnc)
 	if err != nil {
 		return false, err
 	}
@@ -218,7 +220,7 @@ type CampaignRow struct {
 	ClientName string
 	Status     string
 	CreatedAt  time.Time
-	Kind       string // "local" or "public"
+	Kind       string // "local", "public" or "external"
 }
 
 // SetCampaignTunnel records a managed campaign's current tunnel URL (called by
@@ -248,4 +250,43 @@ func (s *Store) ListTunnelManagedCampaigns(c ctx) ([]string, error) {
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+// VPSPullTarget is one external campaign's pull configuration.
+type VPSPullTarget struct {
+	CampaignID string
+	URL        string
+	TokenEnc   []byte // encrypted VPS API Bearer token
+}
+
+// ListVPSPullTargets returns every active external campaign's pull settings.
+// Each campaign is pulled independently with its own URL/token/cursor.
+func (s *Store) ListVPSPullTargets(c ctx) ([]VPSPullTarget, error) {
+	rows, err := s.db.Query(c,
+		`SELECT id::text, vps_pull_url, vps_pull_token_enc FROM campaigns
+		  WHERE kind='external' AND vps_pull_url<>'' AND vps_pull_token_enc IS NOT NULL AND archived=false`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VPSPullTarget
+	for rows.Next() {
+		var t VPSPullTarget
+		if err := rows.Scan(&t.CampaignID, &t.URL, &t.TokenEnc); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// GetVPSPullSecret returns the campaign's stored VPS settings, so the edit form
+// can preserve the existing token when the operator leaves the field blank.
+func (s *Store) GetVPSPullSecret(c ctx, id string) (string, []byte, error) {
+	var url string
+	var enc []byte
+	err := s.db.QueryRow(c,
+		`SELECT vps_pull_url, vps_pull_token_enc FROM campaigns WHERE id=$1`, id).
+		Scan(&url, &enc)
+	return url, enc, err
 }

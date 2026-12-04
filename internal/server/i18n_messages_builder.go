@@ -42,7 +42,7 @@ func init() {
 		"builder.js.canvas_h":   {"az": "Kanvas hündürlüyü (px)", "en": "Canvas height (px)", "ru": "Высота холста (px)"},
 		"builder.js.page_bg":    {"az": "Fon rəngi", "en": "Background color", "ru": "Цвет фона"},
 		"builder.js.redirect":   {"az": "Yönləndirmə URL (opsional)", "en": "Redirect URL (optional)", "ru": "URL перенаправления (необязательно)"},
-		"builder.js.form_hint":  {"az": "Form elementi avtomatik olaraq {{.SubmitURL}} ünvanına post edir — “göndərdi” hadisəsi qeyd olunur, dəyərlər saxlanmır.", "en": "The form element automatically posts to {{.SubmitURL}} — the “submitted” event is recorded; values are never stored.", "ru": "Элемент формы автоматически отправляет данные на {{.SubmitURL}} — событие «отправлено» фиксируется, значения не сохраняются."},
+		"builder.js.form_hint":  {"az": "Form elementi avtomatik olaraq {{.SubmitURL}} ünvanına post edir — “göndərdi” hadisəsi qeyd olunur, parol sahələri saxlanmır, qeyri-parol sahələr sübut kimi şifrələnmiş saxlanılır.", "en": "The form element automatically posts to {{.SubmitURL}} — the “submitted” event is recorded; password fields are never stored, non-password fields are stored encrypted as evidence.", "ru": "Элемент формы автоматически отправляет данные на {{.SubmitURL}} — событие «отправлено» фиксируется, поля пароля не сохраняются, не-парольные поля хранятся зашифрованными как доказательство."},
 
 		// ---- JS: common element properties ----
 		"builder.js.dim_w":         {"az": "En", "en": "Width", "ru": "Ширина"},

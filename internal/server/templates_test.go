@@ -23,7 +23,7 @@ func TestTemplatesRender(t *testing.T) {
 	cases := map[string]any{
 		"setup.html":         map[string]any{"Error": "x"},
 		"documentation.html": map[string]any{},
-		"login.html": map[string]any{"Error": "x"},
+		"login.html":         map[string]any{"Error": "x"},
 		"dashboard.html": map[string]any{
 			"Stats":  store.DashboardStats{ActiveCampaigns: 1, Campaigns: 4, Tested: 120, ClickRate: 38, ReportRate: 29},
 			"Recent": []store.CampaignRow{{ID: "c1", Name: "C", ClientName: "ACME", Status: "completed", CreatedAt: now}},
@@ -65,10 +65,19 @@ func TestTemplatesRender(t *testing.T) {
 		"campaign_detail.html": map[string]any{
 			"C": &store.CampaignView{ID: "c1", Name: "C", Status: "draft", ClientName: "ACME",
 				TemplateName: "T", PageName: "P", ProfileName: "SMTP", AuthScope: "*.acme.az", AuthValidTo: now},
-			"Camp":  &models.Campaign{ID: "c1", Name: "C", TunnelManaged: true, PublicBaseURL: "https://x.trycloudflare.com"},
-			"Stats": models.ResultStats{Total: 10, Sent: 10, Opened: 6, Clicked: 3, Submitted: 1},
-			"Pct":   Percentages{Sent: 100, Opened: 60, Clicked: 30, Submitted: 10},
-			"LiveSnapshot": `{"s":"draft","o":6,"c":3,"u":1,"r":0,"e":10,"h":12}`,
+			"Camp":          &models.Campaign{ID: "c1", Name: "C", TunnelManaged: true, PublicBaseURL: "https://x.trycloudflare.com"},
+			"Stats":         models.ResultStats{Total: 10, Sent: 10, Opened: 6, Clicked: 3, Submitted: 1},
+			"Pct":           Percentages{Sent: 100, Opened: 60, Clicked: 30, Submitted: 10},
+			"LiveSnapshot":  `{"s":"draft","o":6,"c":3,"u":1,"r":0,"e":10,"h":12}`,
+			"Results":       []store.ResultDetail{{Email: "e@x.az", FirstName: "A", Status: "sent", SentAt: &now}},
+			"CampGroups":    []store.CampaignGroupRef{{ID: "g1", Name: "Finance"}},
+			"Filter":        store.ResultFilter{Status: "sent"},
+			"StatusOptions": []map[string]string{{"Val": "sent", "Label": "Sent"}},
+			"FilterQS":      "?status=sent",
+			"Submissions": []submissionView{{
+				Email: "e@x.az", At: now,
+				Fields: []submissionFieldView{{Name: "username", Value: "eli@x.az"}},
+			}},
 		},
 	}
 

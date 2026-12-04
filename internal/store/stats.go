@@ -43,6 +43,37 @@ func (s *Store) CampaignStatsByGroup(c ctx, campaignID string) ([]GroupStat, err
 	return out, rows.Err()
 }
 
+// CampaignGroupRef is a group participating in a campaign (for filter dropdowns).
+type CampaignGroupRef struct {
+	ID   string
+	Name string
+}
+
+// CampaignGroups returns the distinct groups whose targets are in the campaign,
+// so the results filter can offer them as options.
+func (s *Store) CampaignGroups(c ctx, campaignID string) ([]CampaignGroupRef, error) {
+	rows, err := s.db.Query(c,
+		`SELECT DISTINCT g.id::text, g.name
+		   FROM campaign_results r
+		   JOIN targets t ON t.id = r.target_id
+		   JOIN groups  g ON g.id = t.group_id
+		  WHERE r.campaign_id = $1
+		  ORDER BY g.name`, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CampaignGroupRef
+	for rows.Next() {
+		var g CampaignGroupRef
+		if err := rows.Scan(&g.ID, &g.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 // CampaignStats aggregates per-result progress for reporting. Derived from the
 // forward-only result status, so each stage is cumulative.
 func (s *Store) CampaignStats(c ctx, campaignID string) (models.ResultStats, error) {

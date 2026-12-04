@@ -57,6 +57,10 @@ services:
       PROPHISH_TIMEZONE: ${PROPHISH_TIMEZONE:-UTC}
       # Company name shown as "Xidmətverən" on client-facing PDF reports.
       PROPHISH_PROVIDER_NAME: ${PROPHISH_PROVIDER_NAME:-}
+      # Optional VPS pull integration (external form hosting, no tunnel) —
+      # per-campaign URL + API key are set in the campaign form; this is just
+      # the poll interval in seconds.
+      PROPHISH_VPS_PULL_INTERVAL: ${PROPHISH_VPS_PULL_INTERVAL:-15}
     ports:
       # Admin panel. Localhost by default (reach it over a VPN/SSH tunnel); set
       # PROPHISH_ADMIN_BIND=0.0.0.0 in .env for direct access without a tunnel —

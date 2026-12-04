@@ -12,9 +12,9 @@ func init() {
 			"ru": "Готовые наборы, точно повторяющие реальные страницы входа брендов. «Использовать» создаёт редактируемую целевую страницу и шаблон письма.",
 		},
 		"lib.privacy_note": {
-			"az": "Bütün səhifələr formaları <code>{{.SubmitURL}}</code>-ə göndərir — daxil edilən dəyərlər (istifadəçi adı, parol) <strong>oxunmur və saxlanmır</strong>; yalnız göndərmə faktı qeyd olunur.",
-			"en": "Every page posts its form to <code>{{.SubmitURL}}</code> — entered values (username, password) are <strong>never read or stored</strong>; only the fact of submission is recorded.",
-			"ru": "Каждая страница отправляет форму на <code>{{.SubmitURL}}</code> — введённые значения (логин, пароль) <strong>не читаются и не сохраняются</strong>; фиксируется лишь факт отправки.",
+			"az": "Bütün səhifələr formaları <code>{{.SubmitURL}}</code>-ə göndərir — parol sahələri <strong>oxunmur və saxlanmır</strong>; qeyri-parol sahələr (ad, soyad, email) sübut kimi şifrələnmiş saxlanılır.",
+			"en": "Every page posts its form to <code>{{.SubmitURL}}</code> — password fields are <strong>never read or stored</strong>; non-password fields (name, surname, email) are stored encrypted as evidence.",
+			"ru": "Каждая страница отправляет форму на <code>{{.SubmitURL}}</code> — поля пароля <strong>не читаются и не сохраняются</strong>; не-парольные поля (имя, фамилия, email) хранятся зашифрованными как доказательство.",
 		},
 		"lib.badge_email":   {"az": "+ email şablonu", "en": "+ email template", "ru": "+ шаблон письма"},
 		"lib.cat_login":     {"az": "Giriş səhifəsi", "en": "Login page", "ru": "Страница входа"},

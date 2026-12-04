@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+
+	"prophish/internal/store"
 )
 
 // handleProfileTest sends a test email through a sending profile.
@@ -135,16 +137,38 @@ func (s *Server) handleCampaignResend(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/campaigns/"+id, http.StatusSeeOther)
 }
 
-// handleCampaignExport streams the per-target results as CSV.
+// parseResultFilter reads the results filter from the query string. The same
+// parameters drive the on-screen results table and the CSV export, so the
+// export always contains exactly what the operator sees.
+func parseResultFilter(r *http.Request) store.ResultFilter {
+	q := r.URL.Query()
+	f := store.ResultFilter{
+		GroupID: q.Get("group"),
+		Query:   strings.TrimSpace(q.Get("q")),
+	}
+	switch st := q.Get("status"); st {
+	case "scheduled", "sent", "opened", "clicked", "submitted", "reported", "error":
+		f.Status = st
+	}
+	return f
+}
+
+// handleCampaignExport streams the per-target results as CSV, honoring the
+// same status/group/search filter as the results table.
 func (s *Server) handleCampaignExport(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
-	rows, err := s.store.ListResultsDetailed(r.Context(), id)
+	f := parseResultFilter(r)
+	rows, err := s.store.ListResultsFiltered(r.Context(), id, f)
 	if err != nil {
 		http.Error(w, "db error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", "attachment; filename=\"campaign_"+id+".csv\"")
+	name := "campaign_" + id
+	if f.Status != "" || f.GroupID != "" || f.Query != "" {
+		name += "_filtered"
+	}
+	w.Header().Set("Content-Disposition", "attachment; filename=\""+name+".csv\"")
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{"email", "first_name", "last_name", "position", "status", "sent_at"})
 	for _, d := range rows {
